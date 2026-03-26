@@ -1,0 +1,198 @@
+---
+title: "Protocol reference"
+description: "The Challenge synapse and core Python interfaces used by miners and validators."
+---
+
+## Challenge synapse
+
+The `Challenge` synapse is the single message type exchanged between validators and miners on subnet 183. Validators create and send it; miners receive it, fill in `prediction`, and return it.
+
+```python
+from typing import Optional
+import bittensor as bt
+import pydantic
+
+class Challenge(bt.Synapse):
+    """
+    Used by validators to request a New England energy demand (LoadMw)
+    prediction for a given timestamp. Miners respond with a point estimate.
+    """
+
+    timestamp: str = pydantic.Field(
+        ...,
+        title="Timestamps",
+        description="The timestamp to predict from",
+        allow_mutation=False,
+    )
+
+    prediction: Optional[float] = pydantic.Field(
+        default=None,
+        title="Predictions",
+        description="The predicted LoadMw (MW) to send to the dendrite caller",
+    )
+
+    def deserialize(self) -> float:
+        return self.prediction
+```
+
+### Fields
+
+<ResponseField name="timestamp" type="str" required>
+  ISO 8601 timestamp string set by the validator before the synapse is sent. The miner should predict New England grid demand (LoadMw in MW) for this point in time. Declared `allow_mutation=False` — miners cannot change this field.
+</ResponseField>
+
+<ResponseField name="prediction" type="Optional[float]" required={false}>
+  The miner's predicted LoadMw in megawatts. Defaults to `None`. If the miner cannot compute a prediction (e.g. the ISO-NE API is unreachable), the synapse is returned with `prediction` still `None` and the miner receives zero reward for that round.
+</ResponseField>
+
+### Methods
+
+<ResponseField name="deserialize()" type="float">
+  Returns `self.prediction`. Called by the validator's dendrite after receiving the response, making the prediction directly available for scoring.
+</ResponseField>
+
+---
+
+## Miner class interface
+
+The `Miner` class in `neurons/miner.py` extends `BaseMinerNeuron` and implements three axon hooks:
+
+```python
+from bittbridge.base.miner import BaseMinerNeuron
+from bittbridge.protocol import Challenge
+from typing import Tuple
+
+class Miner(BaseMinerNeuron):
+    async def forward(self, synapse: Challenge) -> Challenge: ...
+    async def blacklist(self, synapse: Challenge) -> Tuple[bool, str]: ...
+    async def priority(self, synapse: Challenge) -> float: ...
+```
+
+### `forward(synapse)`
+
+Called for every incoming `Challenge`. Execution steps:
+
+1. Fetches the most recent 5-minute system load records from the ISO-NE API for today (Eastern time). If running in the first 90 minutes of an Eastern day, also fetches the previous day to have enough history.
+2. Takes the last `N_STEPS = 12` LoadMw values (12 × 5 minutes = 1 hour) and computes their arithmetic mean.
+3. Assigns the mean as `synapse.prediction`.
+4. If started with `--test`, adds uniform random noise in `[-50, 50]` MW before assigning.
+5. Returns the mutated synapse.
+
+If the API call fails or there are fewer than `N_STEPS` data points, `forward` returns the synapse with `prediction = None`.
+
+### `blacklist(synapse)`
+
+Returns `(True, reason)` to reject a request, `(False, "Hotkey recognized!")` to allow it.
+
+| Condition | Decision |
+|---|---|
+| `synapse.dendrite` or `synapse.dendrite.hotkey` is `None` | Blacklist — missing dendrite or hotkey |
+| Hotkey not in `metagraph.hotkeys` (and `--blacklist.allow_non_registered` is not set) | Blacklist — unrecognized hotkey |
+| `--blacklist.force_validator_permit` set and hotkey lacks validator permit | Blacklist — non-validator hotkey |
+| Otherwise | Allow |
+
+### `priority(synapse)`
+
+Returns the stake of the requesting validator as a float: `metagraph.S[caller_uid]`. Higher-stake validators have their requests processed first when the miner is under load.
+
+### `--test` flag
+
+<Warning>
+  The `--test` flag adds ±50 MW of uniform random noise to every prediction. Use it only for dashboard or integration testing — never in production. It will reduce your miner's rewards significantly.
+</Warning>
+
+---
+
+## Validator interface
+
+The `Validator` class in `neurons/validator.py` extends `BaseValidatorNeuron`. Its main async loop is composed of three concurrent tasks:
+
+```python
+async def main():
+    validator = Validator()
+    eval_task  = asyncio.create_task(validator.evaluation_loop(evaluation_delay=600, check_interval=10))
+    pred_task  = asyncio.create_task(prediction_scheduler(validator))
+    resync_task = asyncio.create_task(metagraph_resync_scheduler(validator, resync_interval=60))
+    await asyncio.gather(eval_task, pred_task, resync_task)
+```
+
+### `Validator.forward()`
+
+Delegates to `bittbridge.validator.forward.forward(self)`. Selects a random sample of up to `neuron.sample_size` (default 50) registered miners, queries them via the dendrite with a `Challenge` synapse for the next 5-minute slot, and pushes all valid (non-`None`) predictions onto `self.prediction_queue` for later evaluation.
+
+### `evaluation_loop(evaluation_delay=600, check_interval=10)`
+
+An async loop that runs continuously:
+
+- Every `check_interval` seconds (10 s), inspects `self.prediction_queue`.
+- Any prediction older than `evaluation_delay` seconds (600 s = 10 minutes) is considered ready.
+- Calls `get_actual_load_mw(timestamp)` to retrieve the ISO-NE ground truth.
+- If the actual value is available, calls `get_incentive_mechanism_rewards()` and updates miner scores via `self.update_scores()`.
+- If the actual value is not yet available (e.g. the slot is too recent), the prediction stays in the queue and is retried on the next iteration.
+
+### `metagraph_resync_scheduler(resync_interval=60)`
+
+Module-level async function. Calls `validator.resync_metagraph()` every 60 seconds so the validator's view of registered miners and their stakes stays current.
+
+### `prediction_scheduler(prediction_interval=5)`
+
+Module-level async function. Tracks the last query timestamp and calls `validator.forward()` at the start of each 5-minute epoch (aligned to Eastern midnight). Polls every 10 seconds with a 120-second tolerance window.
+
+---
+
+## Reward functions
+
+All scoring logic lives in `bittbridge/validator/reward.py`.
+
+### Constants
+
+| Name | Value | Description |
+|---|---|---|
+| `INCENTIVE_T` | `0.097634` | Median absolute percentage error of the 5-hour moving-average baseline, calibrated from historical ISO-NE data. Used as the temperature parameter in the exponential scoring function. |
+
+### `get_actual_load_mw(timestamp)`
+
+```python
+def get_actual_load_mw(timestamp: str) -> Optional[float]
+```
+
+Fetches the ground-truth LoadMw for the 5-minute slot that contains `timestamp`. Delegates to `get_load_mw_for_timestamp()` in the ISO-NE API module. Returns `None` if the fetch fails or the slot is not yet published.
+
+### `calculate_point_forecast_scores(actual_load_mw, predictions)`
+
+```python
+def calculate_point_forecast_scores(
+    actual_load_mw: float,
+    predictions: List[float],
+) -> Dict[int, float]
+```
+
+Scores each miner's point forecast and returns per-round normalized weights:
+
+1. For each valid (non-`None`) prediction, compute absolute percentage error:
+   `error_i = |prediction_i - actual| / |actual|`
+2. Apply the exponential score:
+   `score_i = exp(-error_i / INCENTIVE_T)`
+3. Normalize so weights sum to 1.0:
+   `weight_i = score_i / Σ score_j`
+
+Miners with `prediction = None` receive weight 0. Returns an empty dict if `actual_load_mw` is zero or there are no valid predictions.
+
+### `get_incentive_mechanism_rewards(actual_load_mw, responses)`
+
+```python
+def get_incentive_mechanism_rewards(
+    actual_load_mw: float,
+    responses: List[Challenge],
+) -> Tuple[np.ndarray, Dict[int, float]]
+```
+
+Main entry point called by the validator's evaluation loop.
+
+- Extracts `prediction` from each `Challenge` response.
+- Calls `calculate_point_forecast_scores()` to get normalized weights.
+- Returns a tuple of:
+  - `rewards`: `np.ndarray` aligned index-for-index with `responses`
+  - `updated_weights`: `Dict[int, float]` mapping response index to weight (used for logging)
+
+Returns `(np.zeros(len(responses)), {})` when `actual_load_mw` is `None`.

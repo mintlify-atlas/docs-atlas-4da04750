@@ -1,0 +1,135 @@
+---
+title: "Custom model plugin"
+description: "Plug in your own ML model (LSTM, RNN, or any Python model) to serve predictions as a miner."
+---
+
+<Warning>
+  Custom LSTM/RNN model loading via TensorFlow is currently not working due to a model-loading bug. Use the [moving average miner](/neurons/run-miner) instead until this is resolved.
+</Warning>
+
+The custom model plugin provides a structured way to connect any Python prediction model to the Bittbridge subnet. When the TensorFlow loading issue is fixed, you can train a model on LoadMw data, save it as `.h5`, and have it serve predictions as a miner.
+
+## Architecture
+
+The plugin is built around three layers:
+
+| Component | File | Role |
+|-----------|------|------|
+| Entry point | `miner_model/miner_plugin.py` | Subclasses `BaseMinerNeuron`; handles network I/O, blacklisting, and priority |
+| Model discovery | `miner_model/student_models/my_model.py` | Auto-discovers `.h5` and `.csv` files in `miner_model/` |
+| Model interface | `miner_model/model_interface.py` | Abstract base class (`PredictionModel`) your model must implement |
+
+### `PredictionModel` interface
+
+Every custom model must subclass `PredictionModel` and implement `predict`:
+
+```python miner_model/model_interface.py
+class PredictionModel(ABC):
+    @abstractmethod
+    def predict(self, timestamp: str) -> Optional[float]:
+        """
+        Generate a LoadMw point prediction for the given timestamp.
+
+        Args:
+            timestamp: ISO format string, e.g. "2024-01-15T10:30:00+00:00"
+
+        Returns:
+            Predicted LoadMw (MW), or None if prediction cannot be made.
+            LoadMw for New England is typically 10,000–15,000 MW.
+        """
+        pass
+
+    def initialize(self) -> bool:
+        """Called at miner startup. Override to load weights, warm caches, etc."""
+        return True
+
+    def cleanup(self) -> None:
+        """Called at shutdown. Override to release resources."""
+        pass
+```
+
+Return `None` if the model cannot produce a prediction. The validator assigns zero reward for that round rather than crashing.
+
+### Auto-discovery
+
+`student_models/my_model.py` automatically finds files at startup:
+
+- Searches `miner_model/` recursively for the **first** `.h5` file found
+- Searches `miner_model/` recursively for the **first** `.csv` file found
+- Excludes the `LSTM_outside_example/` directory from both searches
+
+If you have multiple `.h5` or `.csv` files and need to select a specific one, edit SECTION 1 and SECTION 2 in `my_model.py` to set explicit paths.
+
+## File layout
+
+```text
+miner_model/
+├── student_models/
+│   ├── my_model.py         ← Auto-discovers .h5 and .csv
+│   └── helpers.py
+├── LSTM_outside_example/   ← Reference only; excluded from discovery
+├── my_model.h5             ← Your model file
+├── data/
+│   └── my_data.csv         ← Your data file
+└── miner_plugin.py
+```
+
+Both the `.h5` and `.csv` can be placed anywhere inside `miner_model/` (including subdirectories). The auto-discovery will find them regardless of nesting depth.
+
+## Running the plugin
+
+From the repo root (`bittbridge/`) with your virtual environment activated:
+
+```bash
+python -m miner_model.miner_plugin \
+  --netuid 183 \
+  --subtensor.network test \
+  --wallet.name YOUR_MINER_NAME \
+  --wallet.hotkey YOUR_HOTKEY_NAME
+```
+
+Use the **hotkey name** (e.g., `default`), not the ss58 address.
+
+<Note>
+  The plugin exits immediately with an error if no student model is found or if no `.h5` file is present. Resolve those errors before attempting to connect to the network.
+</Note>
+
+## Training workflow
+
+When the TensorFlow loading bug is fixed, the intended workflow is:
+
+<Steps>
+  <Step title="Train in Jupyter">
+    Open `miner_model/LSTM_outside_example/USDT_CNY_RNN_LSTM.ipynb` as a reference. Train your own model on LoadMw data — either from `energydata.csv` or fetched directly from the ISO-NE API.
+
+    Use a TensorFlow version that matches `miner_model/requirements.txt` (e.g., `tensorflow>=2.13.0`) to avoid serialization mismatches when loading.
+  </Step>
+  <Step title="Save as .h5">
+    Save the trained model in the legacy Keras HDF5 format:
+
+    ```python
+    model.save('my_model.h5')
+    ```
+  </Step>
+  <Step title="Place files in miner_model/">
+    Copy both the `.h5` model file and the `.csv` data file into `miner_model/` (or any subdirectory within it). The auto-discovery in `my_model.py` will locate them at startup.
+  </Step>
+  <Step title="Push to your fork">
+    Commit and push so the model files are present in your repository. Verify on your fork's GitHub page that both files appear before running the miner on a remote VM.
+  </Step>
+  <Step title="Run the miner plugin">
+    Start the miner using the command above. Check the logs for `Model initialized successfully` to confirm the model loaded correctly.
+  </Step>
+</Steps>
+
+## Troubleshooting
+
+| Issue | Solution |
+|-------|----------|
+| `No student model found` | Ensure `my_model.py` exists in `student_models/` |
+| `Model file does not have a predict() function` | Do not remove the `predict` function from `my_model.py` |
+| `Failed to load model` | Add a `.h5` file to `miner_model/`, or set an explicit path in SECTION 1 of `my_model.py` |
+| `No .csv data files found` | Add a `.csv` file to `miner_model/`, or set an explicit path in SECTION 2 of `my_model.py` |
+| `Prediction returned None` | Check that the data format is correct and that there is sufficient historical data for the model's input window |
+
+For network connectivity issues, port forwarding errors, and `[NO_SUBMISSION]` errors, see the [troubleshooting reference](/reference/troubleshooting).

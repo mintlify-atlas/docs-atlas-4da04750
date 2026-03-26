@@ -1,0 +1,144 @@
+---
+title: "Scoring mechanism"
+description: "How Bittbridge scores miner predictions using absolute percentage error and exponential decay."
+---
+
+Validators compare each miner's point forecast against actual ISO-NE `LoadMw` data. Because the actual value is only available after the interval closes, evaluation runs on a 10-minute delay — once the target 5-minute slot has settled, the validator fetches ground truth and scores every prediction submitted for that slot.
+
+## Error calculation
+
+Forecast accuracy is measured with **absolute percentage error**:
+
+```
+error_i = |prediction_i - actual| / |actual|
+```
+
+Using a relative metric keeps evaluation scale-independent: a 1% miss on 5,000 MW and a 1% miss on 15,000 MW produce the same error value, so miners are compared on accuracy rather than the magnitude of the demand period.
+
+| Miner | Prediction | Actual | Absolute error | Percentage error |
+|---|---|---|---|---|
+| Good | 10,340 | 10,353.585 | 13.585 | 0.131% |
+| Medium | 10,150 | 10,353.585 | 203.585 | 1.966% |
+| Bad | 9,500 | 10,353.585 | 853.585 | 8.244% |
+
+## Score calculation
+
+Errors are converted to scores with an exponential decay function:
+
+```
+score_i = exp(-error_i / T)
+```
+
+Where `T = 0.097634` — the median absolute percentage error of a 5-hour moving-average baseline over one year of ISO-NE data.
+
+Scores always fall in `(0, 1]`:
+- A perfect prediction yields a score of **1**.
+- Score decreases smoothly as error grows — there are no hard cutoffs.
+- Even a large error yields a small but positive score.
+
+| Miner | Error | Score |
+|---|---|---|
+| Good | 0.131% | 0.9867 |
+| Medium | 1.966% | 0.8176 |
+| Bad | 8.244% | 0.4298 |
+
+<Note>
+Because the scoring function is continuous, every improvement in prediction accuracy increases a miner's score — there is no threshold below which accuracy gains stop mattering.
+</Note>
+
+## Parameter T calibration
+
+`T` controls how steeply scores fall as error grows. A smaller `T` is stricter; a larger `T` is more forgiving. To choose `T` objectively, Bittbridge analyzed one full year of historical ISO-NE `LoadMw` data using a **5-hour moving average** as a naive baseline.
+
+The dataset is sampled every 5 minutes, so the moving-average window spans 60 observations. The absolute percentage error was computed for every point across the year, producing the following distribution:
+
+| Percentile | Percentage error |
+|---|---|
+| 10% | 2.09% |
+| 25% | 5.08% |
+| 50% (median) | **9.76%** |
+| 75% | 15.78% |
+| 90% | 21.41% |
+
+The **median** (50th percentile) was chosen as `T`. This means:
+- The naive 5-hour MA baseline receives a score of approximately **0.37**.
+- Any model that outperforms the baseline earns meaningfully higher scores.
+- Weaker models score below 0.37, preserving differentiation at the bottom.
+
+<Tip>
+Beating the 5-hour MA baseline is the minimum bar for competitive rewards. Any model with a median error below ~9.76% will score above 0.37 and earn a proportionally larger share of emissions.
+</Tip>
+
+## Implementation
+
+The scoring logic is implemented in `bittbridge/validator/reward.py`:
+
+```python reward.py
+def calculate_point_forecast_scores(actual_load_mw: float, predictions: List[float]) -> Dict[int, float]:
+    """
+    Point-forecast weights: score_i = exp(-error_i / T), then normalize to sum to 1.
+    Only miners with valid predictions participate.
+
+    Args:
+        actual_load_mw: Ground truth LoadMw
+        predictions: List of miner predictions (None = invalid)
+
+    Returns:
+        Dict mapping response index to normalized weight
+    """
+    if actual_load_mw is None or not predictions:
+        return {}
+
+    if abs(actual_load_mw) < 1e-12:
+        bt.logging.warning(
+            "actual_load_mw is zero or near-zero - cannot compute percentage error; skipping round"
+        )
+        return {}
+
+    valid_predictions = []
+    valid_indices = []
+
+    for i, pred in enumerate(predictions):
+        if pred is not None:
+            valid_predictions.append(pred)
+            valid_indices.append(i)
+
+    if not valid_predictions:
+        bt.logging.warning("No valid predictions found - all miners will receive zero reward")
+        return {}
+
+    raw_scores = []
+    for pred in valid_predictions:
+        error_i = abs(pred - actual_load_mw) / abs(actual_load_mw)
+        raw_scores.append(math.exp(-error_i / INCENTIVE_T))
+
+    total = sum(raw_scores)
+    if total <= 0:
+        return {}
+
+    weights = {}
+    for k, miner_idx in enumerate(valid_indices):
+        weights[miner_idx] = raw_scores[k] / total
+
+    bt.logging.info(f"Point forecast normalized weights: {weights}")
+    return weights
+```
+
+`INCENTIVE_T = 0.097634` is defined as a module-level constant. The function returns **normalized weights** (summing to 1) rather than raw scores, so the output feeds directly into on-chain weight submission.
+
+## Key properties
+
+<CardGroup cols={2}>
+  <Card title="Continuous incentives" icon="chart-line">
+    Every improvement in accuracy increases the score. There is no plateau or reward cliff.
+  </Card>
+  <Card title="Fair comparison" icon="scale-balanced">
+    Relative error is scale-independent, so miners are judged on accuracy regardless of demand magnitude.
+  </Card>
+  <Card title="No hard cutoffs" icon="shield-check">
+    All miners with a valid prediction receive a positive score and earn some share of emissions.
+  </Card>
+  <Card title="Transparent" icon="magnifying-glass">
+    The formula is public and reproducible. Any miner can verify their expected score before submission.
+  </Card>
+</CardGroup>

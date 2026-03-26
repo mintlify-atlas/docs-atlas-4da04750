@@ -1,0 +1,113 @@
+---
+title: "Prediction models overview"
+description: "Understand the two miner strategies: built-in moving average and custom ML model plugin."
+---
+
+Bittbridge miners serve point forecasts of New England energy demand (LoadMw, in MW) in response to validator challenges. There are two ways to do this: a built-in moving average strategy and an advanced custom ML model plugin.
+
+<Tabs>
+  <Tab title="Moving average (recommended)">
+    The default miner in `neurons/miner.py` computes a simple moving average of recent 5-minute ISO-NE system load readings. No model training or external files are required — just run the miner and it handles everything.
+
+    **Why use this?**
+    - Zero setup beyond the standard installation
+    - Reliable: fetches live data from the ISO-NE API on every challenge
+    - Scores around 0.37 on the validator's exponential decay metric
+    - Actively maintained and working
+  </Tab>
+  <Tab title="Custom model plugin (advanced)">
+    The `miner_model/miner_plugin.py` entry point lets you plug in any Python model (LSTM, RNN, gradient boosting, etc.) that implements the `PredictionModel` interface. Your model auto-discovers `.h5` and `.csv` files placed in `miner_model/`.
+
+    **Current status:** Custom LSTM/RNN model loading via TensorFlow is not working due to a model-loading bug. The moving average miner should be used until this is resolved.
+
+    **Why use this (when fixed)?**
+    - Potential for significantly higher scores
+    - Full control over model architecture and training data
+    - Clean interface: implement `predict(timestamp)` and return a float
+  </Tab>
+</Tabs>
+
+## Moving average model
+
+The moving average logic lives entirely in `neurons/miner.py`. It uses two functions:
+
+### `get_latest_load_mw_values`
+
+Fetches the last `n_steps` LoadMw readings from the ISO-NE five-minute system load API.
+
+```python neurons/miner.py
+N_STEPS = 12  # 12 × 5-minute intervals = 1 hour
+
+def get_latest_load_mw_values(n_steps: int = N_STEPS) -> Optional[list]:
+    """
+    Fetch latest N LoadMw values from ISO-NE API.
+    get_now() is Eastern; API day is Eastern.
+    """
+    now = get_now()
+    today = now.strftime("%Y%m%d")
+    data = fetch_fiveminute_system_load(today, use_cache=False)
+    # If first hour of Eastern day, also fetch yesterday for enough data
+    if now.hour < 1 and now.minute < 30:
+        yesterday = (now - timedelta(days=1)).strftime("%Y%m%d")
+        data_yesterday = fetch_fiveminute_system_load(yesterday, use_cache=False)
+        data = data_yesterday + data
+    if not data:
+        return None
+    load_values = [load_mw for _, load_mw in data]
+    if len(load_values) < n_steps:
+        return None
+    return load_values[-n_steps:]
+```
+
+**Edge case:** During the first 90 minutes of an Eastern day (hour 0, minute < 30), there may not be enough readings for today alone. The function automatically fetches the previous day's data and prepends it.
+
+### `predict_next_load_ma`
+
+Computes the arithmetic mean of the fetched values.
+
+```python neurons/miner.py
+def predict_next_load_ma(load_values: list, n_steps: int = N_STEPS) -> Optional[float]:
+    """
+    Predict next LoadMw using simple moving average of last n_steps values.
+    """
+    if not load_values or len(load_values) < n_steps:
+        return None
+    recent = load_values[-n_steps:]
+    return float(sum(recent) / len(recent))
+```
+
+The return value is a single float representing the predicted LoadMw. This is attached directly to the `synapse.prediction` field and returned to the validator.
+
+### Adjusting the averaging window
+
+`N_STEPS = 12` is defined at the top of `neurons/miner.py`. Each step is one 5-minute interval, so the default window is 1 hour. To change it, edit that constant:
+
+| `N_STEPS` | Window |
+|-----------|--------|
+| `6`       | 30 minutes |
+| `12`      | 1 hour (default) |
+| `24`      | 2 hours |
+| `60`      | 5 hours |
+
+<Note>
+A larger window smooths out short-term spikes but is slower to track trending demand. A smaller window is more reactive but noisier. Experiment to find what scores best.
+</Note>
+
+## Scoring context
+
+Validators score each prediction using an exponential decay function with temperature constant `T = 0.097634`. This value is calibrated so the 5-hour moving average baseline (a naive reference model) receives a score of approximately **0.37** (`exp(-1) ≈ 0.368`). Any model with lower median error than the 5-hour MA baseline scores higher. A perfect prediction scores **1.0**.
+
+<Tip>
+To understand how scores translate into TAO rewards, see [Incentive scoring](/incentive/scoring).
+</Tip>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Custom model plugin" icon="brain" href="/models/custom-model">
+    Plug in your own LSTM, RNN, or any Python model to serve predictions.
+  </Card>
+  <Card title="Incentive scoring" icon="chart-line" href="/incentive/scoring">
+    Understand the exponential decay scoring formula and what accuracy level to target.
+  </Card>
+</CardGroup>

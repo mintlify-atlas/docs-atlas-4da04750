@@ -1,0 +1,110 @@
+---
+title: "Run a validator"
+description: "Start a Bittbridge validator to score miner predictions and set on-chain weights."
+---
+
+## Prerequisites
+
+Before running the validator, confirm the following:
+
+- **ISO-NE credentials** are set in `.env` (`ISO_NE_USERNAME` and `ISO_NE_PASSWORD`). Run `python test.py` to verify API access.
+- **WandB account** — a [Weights & Biases](https://wandb.ai) account and API key are required. The validator logs per-round responses, rewards, and UIDs to W&B for observability.
+- **Wallets are registered** to subnet 183 on the Bittensor testnet. See [Wallets and tokens](/setup/wallets-and-tokens).
+- You are **SSH'd into your GCP VM** with the `bittbridge` virtual environment available. See [GCP VM setup](/setup/gcp-vm-setup).
+
+## Run the validator
+
+<Steps>
+  <Step title="Create a tmux session">
+    tmux keeps the validator running after you disconnect from SSH.
+
+    ```bash
+    tmux new -s validator
+    ```
+
+    You are now inside a session named `validator`.
+  </Step>
+
+  <Step title="Activate the virtual environment and set the W&B key">
+    ```bash
+    cd ~/bittbridge
+    source venv/bin/activate
+    export WANDB_API_KEY="PASTE_YOUR_WANDB_API_KEY"
+    ```
+
+    The ISO-NE credentials are loaded automatically from `.env` at startup. The W&B key must be exported as an environment variable in the same shell session before launching the validator.
+  </Step>
+
+  <Step title="Start the validator">
+    ```bash
+    python3 -m neurons.validator \
+      --netuid 183 \
+      --subtensor.network test \
+      --wallet.name YOUR_VALIDATOR_NAME \
+      --wallet.hotkey YOUR_VALIDATOR_HOTKEY_NAME \
+      --logging.debug
+    ```
+
+    Replace `YOUR_VALIDATOR_NAME` and `YOUR_VALIDATOR_HOTKEY_NAME` with the wallet name and hotkey name you registered on subnet 183.
+  </Step>
+
+  <Step title="Detach from tmux">
+    Press **`Ctrl+b`**, release both keys, then press **`d`**.
+
+    The validator continues running in the background. Close the SSH window when ready.
+  </Step>
+</Steps>
+
+## Reattach to the session
+
+```bash
+tmux attach -t validator
+```
+
+---
+
+## Validator architecture
+
+The validator runs three concurrent async tasks that are started together via `asyncio.gather()`:
+
+### `prediction_scheduler`
+
+Polls every 10 seconds and fires `validator.forward()` at the start of each 5-minute interval (aligned to Eastern midnight). Each call:
+
+1. Selects a random sample of up to `neuron.sample_size` (default 50) registered miners using `get_random_uids()`.
+2. Sends a `Challenge` synapse containing the next 5-minute slot's timestamp to each selected miner.
+3. Collects each miner's `prediction` response and pushes valid (non-`None`) predictions onto `prediction_queue` with the request time and miner UID.
+
+### `evaluation_loop`
+
+Checks `prediction_queue` every 10 seconds and evaluates any prediction that was enqueued at least 10 minutes ago.
+
+<Info>
+  The 10-minute evaluation delay (`evaluation_delay=600`) exists because ISO-NE publishes actual 5-minute system load readings with a short lag. Waiting 10 minutes after the prediction timestamp ensures the actual `LoadMw` value is available via the API before scoring begins.
+</Info>
+
+For each ready prediction group (grouped by timestamp):
+
+1. Fetches the actual `LoadMw` for that timestamp via `get_actual_load_mw()`.
+2. Passes all miner predictions and the actual value to `get_incentive_mechanism_rewards()`, which returns per-miner reward scores.
+3. Calls `self.update_scores(rewards, miner_uids)` to accumulate the exponentially weighted moving average scores used for on-chain weight setting.
+4. Logs the full round — responses, rewards, and UIDs — to W&B via `log_wandb()`.
+
+See [Scoring](/incentive/scoring) and [Reward distribution](/incentive/reward-distribution) for details on how rewards are calculated.
+
+### `metagraph_resync_scheduler`
+
+Resyncs the local metagraph copy every 60 seconds by calling `validator.resync_metagraph()`. This keeps the validator aware of newly registered miners, deregistered UIDs, and stake changes that affect weight calculations. After each successful resync, the cached `hotkeys` dictionary (used for W&B logging context) is refreshed.
+
+## W&B logging
+
+Each evaluation round writes the following to your W&B project:
+
+| Field | Description |
+|-------|-------------|
+| `miners_info` | Dict keyed by UID string; each entry contains `miner_hotkey`, `miner_point_prediction`, `miner_reward`, and `miner_last_round_weight` |
+| `miner_point_prediction` | The raw `prediction` float returned by each miner |
+| `miner_reward` | The normalized weight assigned to each miner for this round |
+| `miner_last_round_weight` | The per-UID weight from the previous round for trend monitoring |
+
+If W&B setup fails at startup (e.g., invalid API key), the validator continues running but skips all W&B logging. Check the startup logs for a `W&B setup failed` error line.

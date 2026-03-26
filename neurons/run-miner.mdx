@@ -1,0 +1,142 @@
+---
+title: "Run a miner"
+description: "Start a Bittbridge miner on a GCP VM and serve LoadMw predictions 24/7."
+---
+
+## Prerequisites
+
+Before running the miner, confirm the following:
+
+- **ISO-NE credentials** are set in `.env` (`ISO_NE_USERNAME` and `ISO_NE_PASSWORD`). Copy `.env.example` to `.env` and fill in your credentials. Run `python test.py` to verify API access.
+- **Wallets are registered** to subnet 183 on the Bittensor testnet. See [Wallets and tokens](/setup/wallets-and-tokens) for setup instructions.
+- You are **SSH'd into your GCP VM** with the `bittbridge` virtual environment available. See [GCP VM setup](/setup/gcp-vm-setup) if you need to provision the VM.
+
+## Run the miner
+
+<Steps>
+  <Step title="Create a tmux session">
+    tmux keeps the miner running even after you disconnect from SSH.
+
+    ```bash
+    tmux new -s miner
+    ```
+
+    You are now inside a session named `miner`.
+  </Step>
+
+  <Step title="Activate the virtual environment">
+    ```bash
+    cd ~/bittbridge
+    source venv/bin/activate
+    ```
+  </Step>
+
+  <Step title="Start the miner">
+    ```bash
+    python -m neurons.miner \
+      --netuid 183 \
+      --subtensor.network test \
+      --wallet.name miner \
+      --wallet.hotkey default \
+      --logging.debug
+    ```
+
+    This starts the built-in moving average miner. It fetches real-time LoadMw data from the ISO-NE API every challenge cycle and returns a simple moving average as its point forecast.
+
+    <Note>
+      Use the hotkey **name** (e.g., `default`), not the ss58 address. The ss58 address is a derived public key; the wallet CLI and neuron scripts all operate on the name you chose when creating the hotkey.
+    </Note>
+  </Step>
+
+  <Step title="Detach from tmux">
+    Press **`Ctrl+b`**, release both keys, then press **`d`**.
+
+    The session stays alive in the background. You can safely close your SSH window — the miner keeps running.
+  </Step>
+</Steps>
+
+## Reattach to the session
+
+When you SSH back into the VM, run:
+
+```bash
+tmux attach -t miner
+```
+
+## tmux quick reference
+
+| Action | Keys / command |
+|--------|----------------|
+| Create session | `tmux new -s miner` |
+| Detach (leave running) | `Ctrl+b` then `d` |
+| Reattach | `tmux attach -t miner` |
+| List all sessions | `tmux ls` |
+| Kill session | `tmux kill-session -t miner` |
+
+## Optional: add noise for testing
+
+If you are running multiple miners for dashboard development and want each to produce different predictions, pass the `--test` flag:
+
+```bash
+python -m neurons.miner \
+  --netuid 183 \
+  --subtensor.network test \
+  --wallet.name miner \
+  --wallet.hotkey default \
+  --logging.debug \
+  --test
+```
+
+This adds a random offset in the range `[-50, 50]` MW to every prediction. Do not use this flag in production — it degrades your miner's score.
+
+## Tuning N\_STEPS
+
+The moving average window is controlled by the `N_STEPS` variable at the top of `neurons/miner.py`:
+
+```python
+# Number of 5-minute steps for moving average (12 = 1 hour)
+N_STEPS = 12
+```
+
+Each unit is one 5-minute ISO-NE reporting interval. The default of 12 corresponds to a 1-hour window. Increase the value for a smoother, slower-reacting average; decrease it for a more reactive forecast.
+
+<Warning>
+  The custom LSTM/RNN model path (`miner_model.miner_plugin`) is **currently not working** due to a TensorFlow model-loading bug. Use the default moving average miner above. The custom model path will be re-enabled in a future release.
+</Warning>
+
+## What to look for in logs
+
+With `--logging.debug` enabled, healthy output looks like:
+
+- **Metagraph sync messages** — confirm the miner is connected to the subnet and sees validators.
+- **Prediction success logs** — lines like `Predicting LoadMw for timestamp=2026-03-26T14:05:00: 13247.3` confirm a successful ISO-NE API fetch and moving average computation.
+- **Blacklist trace messages** — confirm which hotkeys are being accepted or rejected.
+
+If you see `Failed to fetch LoadMw data from API - skipping this round`, check that your `.env` credentials are correct and that `python test.py` passes.
+
+---
+
+## Miner architecture
+
+The `Miner` class in `neurons/miner.py` extends `BaseMinerNeuron` and implements three async methods:
+
+### `forward(synapse)`
+
+Called each time a validator sends a `Challenge` synapse. The method:
+
+1. Calls `get_latest_load_mw_values()` to fetch the most recent N 5-minute LoadMw readings from the ISO-NE API (`fiveminutesystemload/day/{day}` endpoint). If the current time is in the first 90 minutes of the Eastern day, yesterday's data is prepended to ensure enough history.
+2. Passes the readings to `predict_next_load_ma()`, which returns the arithmetic mean of the last `N_STEPS` values as the point forecast.
+3. Optionally adds uniform noise in `[-50, 50]` MW when `--test` is set.
+4. Writes the result to `synapse.prediction` and returns the synapse.
+
+### `blacklist(synapse)`
+
+Runs before `forward()` to reject requests that should not be processed:
+
+- Returns `(True, "Missing dendrite or hotkey")` if the request has no sender identity.
+- Returns `(True, "Unrecognized hotkey")` if the sender is not registered on the subnet (controlled by `--blacklist.allow_non_registered`).
+- Returns `(True, "Non-validator hotkey")` if `--blacklist.force_validator_permit` is set and the sender does not hold a validator permit on the metagraph.
+
+### `priority(synapse)`
+
+Returns a float that determines the processing order when multiple requests queue up simultaneously. Priority equals the caller's stake (`metagraph.S[caller_uid]`), so higher-stake validators are always served first.

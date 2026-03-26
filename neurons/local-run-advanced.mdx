@@ -1,0 +1,108 @@
+---
+title: "Local run (advanced)"
+description: "Run miner and validator on your local machine instead of a cloud VM."
+---
+
+You can run the Bittbridge miner and validator on your own machine instead of a GCP VM. This page covers what is different when running locally and what extra configuration is required.
+
+<Warning>
+  Local runs are suitable for development and testing only. If your machine sleeps, loses network connectivity, or its public IP changes, the miner axon becomes unreachable and validators will stop sending challenges. This directly impacts your miner's score. For production earning, use a continuously running VM — see [GCP VM setup](/setup/gcp-vm-setup).
+</Warning>
+
+## When to use a local run
+
+- You want to test changes to the miner or validator without provisioning a cloud VM.
+- You are iterating on a custom model and need rapid local feedback.
+- You have a stable internet connection and can configure your router for port forwarding.
+
+## Requirements
+
+- **Python 3.9 or later** installed locally.
+- The same virtual environment setup as the GCP guide. Follow [Local setup](/setup/local-setup) to fork, clone, and create the venv.
+- **ISO-NE credentials** in `.env` and a **WandB API key** (for the validator).
+- **Wallets registered** to subnet 183. See [Wallets and tokens](/setup/wallets-and-tokens). Wallet creation and registration can be done locally.
+
+## Port forwarding (required for the miner)
+
+Validators connect to miners over the public internet using the axon address published on the metagraph. When running behind a home router, your miner is not reachable by default.
+
+**You must configure port forwarding on your router** to forward incoming TCP traffic on port **8091** (the default Bittensor axon port) to your local machine's internal IP address.
+
+The exact steps depend on your router model. Common router admin panels are at `192.168.1.1` or `192.168.0.1`. Look for a "Port Forwarding" or "Virtual Server" section.
+
+After configuring port forwarding, verify that your public IP is stable. Most residential ISPs assign dynamic IPs — if your IP changes, the metagraph will still advertise the old address until the next registration update. Consider using a dynamic DNS service to mitigate this.
+
+For firewall configuration details, see [Troubleshooting](/reference/troubleshooting).
+
+## Run the miner locally
+
+<Steps>
+  <Step title="Open a terminal and activate the venv">
+    ```bash
+    cd ~/bittbridge
+    source venv/bin/activate
+    ```
+  </Step>
+
+  <Step title="Start the miner">
+    The command is identical to the GCP version:
+
+    ```bash
+    python -m neurons.miner \
+      --netuid 183 \
+      --subtensor.network test \
+      --wallet.name miner \
+      --wallet.hotkey default \
+      --logging.debug
+    ```
+
+    The miner will bind its axon to port 8091 by default. Ensure your port forwarding rule is active before the miner registers its axon address on the metagraph.
+  </Step>
+
+  <Step title="Keep the terminal open">
+    Unlike the GCP setup, you do not need tmux unless you want it. Just leave the terminal window open. If you close it, the miner stops.
+
+    If you want to use tmux locally, the same commands apply: `tmux new -s miner` and `Ctrl+b` then `d` to detach.
+  </Step>
+</Steps>
+
+## Run the validator locally
+
+<Steps>
+  <Step title="Activate the venv and set the W&B key">
+    ```bash
+    cd ~/bittbridge
+    source venv/bin/activate
+    export WANDB_API_KEY="PASTE_YOUR_WANDB_API_KEY"
+    ```
+  </Step>
+
+  <Step title="Start the validator">
+    ```bash
+    python3 -m neurons.validator \
+      --netuid 183 \
+      --subtensor.network test \
+      --wallet.name YOUR_VALIDATOR_NAME \
+      --wallet.hotkey YOUR_VALIDATOR_HOTKEY_NAME \
+      --logging.debug
+    ```
+
+    The validator does not require an open inbound port — it initiates outbound connections to miners. Port forwarding is only required for the miner role.
+  </Step>
+</Steps>
+
+## Differences from the GCP setup
+
+| Aspect | GCP VM | Local machine |
+|--------|--------|---------------|
+| Always-on | Yes (VM runs 24/7) | Only while machine is awake |
+| Port forwarding | Not needed (public IP by default) | Required for miner axon (port 8091) |
+| tmux required | Recommended | Optional |
+| IP stability | Static external IP available | Dynamic IP — may need dynamic DNS |
+| Recommended for earning | Yes | No |
+
+## Next steps
+
+- [Run a miner](/neurons/run-miner) — full miner options and architecture reference.
+- [Run a validator](/neurons/run-validator) — full validator options and architecture reference.
+- [Troubleshooting](/reference/troubleshooting) — port forwarding, firewall rules, and common errors.

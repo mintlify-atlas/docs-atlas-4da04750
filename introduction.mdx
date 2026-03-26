@@ -1,0 +1,74 @@
+---
+title: "Introduction"
+description: "Bittbridge is a Bittensor subnet (netuid 183) where miners compete to predict New England electricity demand and earn rewards for accuracy."
+---
+
+## What is Bittbridge?
+
+Bittbridge is a decentralized AI prediction subnet built on the Bittensor network. It focuses on forecasting short-term electricity demand (LoadMw) for New England, sourced from the ISO-NE five-minute system load feed.
+
+**Miners** run prediction models and serve point forecasts whenever a validator sends a challenge. **Validators** compare predictions against actual demand data, score miners using an exponential decay mechanism, and submit weights on-chain. More accurate predictions earn larger shares of the $TAO emission rewards.
+
+```
+Validator ──Challenge──► Miner
+Miner ──Prediction──► Validator
+Validator ──Set Weights──► Bittensor Chain (Subnet 183)
+Chain ──Rewards──► Miner
+```
+
+## How it works
+
+<Steps>
+  <Step title="Validator issues a challenge">
+    Every 5 minutes, validators send a `Challenge` synapse to a sample of registered miners (up to 50 by default), requesting a predicted LoadMw value for the next 5-minute slot.
+  </Step>
+  <Step title="Miners respond with predictions">
+    Each miner fetches live 5-minute system load data from the ISO-NE API and returns a point forecast. The built-in baseline uses a 12-step (1-hour) moving average.
+  </Step>
+  <Step title="Validators score predictions">
+    After a 10-minute evaluation delay, validators fetch the actual LoadMw for that timestamp and score each miner's prediction using absolute percentage error converted to an exponential decay score.
+  </Step>
+  <Step title="Weights and rewards">
+    Normalized weights are submitted to Bittensor subnet 183. Yuma Consensus aggregates validator weights and distributes $TAO emissions to miners proportional to their scores.
+  </Step>
+</Steps>
+
+## Roles in the subnet
+
+<CardGroup cols={2}>
+  <Card title="Miner" icon="microchip">
+    Serves LoadMw predictions. Runs 24/7 on a cloud VM. Can use the built-in moving average baseline or plug in a custom ML model.
+  </Card>
+  <Card title="Validator" icon="shield-check">
+    Scores miner predictions against ISO-NE ground truth. Logs results to Weights & Biases and sets on-chain weights every round.
+  </Card>
+</CardGroup>
+
+## Key facts
+
+| Property | Value |
+|---|---|
+| Bittensor subnet | netuid **183** |
+| Network | **testnet** (subtensor.network test) |
+| Prediction interval | Every **5 minutes** |
+| Evaluation delay | **10 minutes** after prediction |
+| Baseline model | 12-step **moving average** (1 hour) |
+| Data source | **ISO-NE** fiveminutesystemload API |
+| Scoring | Exponential decay, T = **0.097634** |
+
+## Get started
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run a miner or validator in minutes
+  </Card>
+  <Card title="GCP VM Setup" icon="server" href="/setup/gcp-vm-setup">
+    Deploy on Google Cloud for 24/7 operation
+  </Card>
+  <Card title="Incentive Mechanism" icon="chart-line" href="/incentive/scoring">
+    Understand how predictions are scored and rewarded
+  </Card>
+  <Card title="Custom Models" icon="brain" href="/models/custom-model">
+    Plug in your own LSTM or ML prediction model
+  </Card>
+</CardGroup>

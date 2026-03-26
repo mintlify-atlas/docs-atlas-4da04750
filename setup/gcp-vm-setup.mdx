@@ -1,0 +1,153 @@
+---
+title: "GCP VM setup"
+description: "Create a Google Cloud VM and configure it to run miners and validators 24/7."
+---
+
+This guide walks you through creating a Google Cloud VM, opening the required firewall port, and setting up the Bittbridge environment inside the VM. Steps 1–8 are done in the GCP browser console; steps 9–14 are run inside the SSH terminal.
+
+<Note>
+  Google Cloud offers a **free trial with $300 in credits** for new accounts. You will need to provide a payment method, but you will not be charged unless you manually upgrade and exceed the free tier.
+</Note>
+
+## Part 1 — GCP console (browser)
+
+<Steps>
+  <Step title="Create a GCP account and activate the free trial">
+    Go to [Google Cloud Console](https://console.cloud.google.com/welcome) and sign in with your Google account. If prompted, activate the free trial to receive $300 in credits.
+  </Step>
+
+  <Step title="Create a firewall rule">
+    Create the firewall rule **before** the VM so you can apply it at creation time.
+
+    1. In the top search bar, search for **Firewall** and open **VPC network → Firewall**.
+    2. Click **Create firewall rule** and configure it as follows:
+
+    | Field | Value |
+    |---|---|
+    | Name | `allow-tcp-8091` |
+    | Direction of traffic | Ingress |
+    | Targets | All instances in the network |
+    | Source IPv4 ranges | `0.0.0.0/0` |
+    | Protocols and ports | TCP `8091` |
+
+    3. Click **Create**.
+
+    Port 8091 is the default Axon port used by Bittensor neurons to communicate on the network.
+  </Step>
+
+  <Step title="Open VM Instances">
+    In the navigation menu go to **Compute Engine → VM instances**, or search **VM instances** in the top search bar.
+  </Step>
+
+  <Step title="Create the VM instance">
+    Click **Create instance** and configure the following:
+
+    | Field | Value |
+    |---|---|
+    | Name | `bittbridge-vm` (or any name you prefer) |
+    | Region | Choose a region close to you |
+    | Machine type | **e2-medium** (2 vCPU, 4 GB RAM) |
+
+    e2-medium is sufficient for running a miner or validator and is low-cost within the free trial budget.
+  </Step>
+
+  <Step title="Change the boot disk">
+    Under **Boot disk**, click **Change** and select:
+
+    | Field | Value |
+    |---|---|
+    | Operating system | Ubuntu |
+    | Version | **Ubuntu 22.04 LTS x86/64** |
+    | Boot disk size | **25 GB** (increase if you plan to store large model checkpoints) |
+
+    Click **Select** to confirm, then click **Create** to launch the VM. Wait for the green checkmark indicating the VM is running.
+  </Step>
+
+  <Step title="Connect via SSH">
+    In the VM instances list, click **SSH** next to your new VM. Authorize the browser SSH connection if prompted. You should see a terminal prompt similar to:
+
+    ```
+    your_username@bittbridge-vm:~$
+    ```
+
+    All remaining steps run inside this SSH terminal.
+  </Step>
+</Steps>
+
+## Part 2 — SSH terminal setup
+
+<Steps>
+  <Step title="Update the system and install Git">
+    ```bash
+    sudo apt update
+    sudo apt install -y git
+    ```
+  </Step>
+
+  <Step title="Install Python tools">
+    Ubuntu 22.04 ships with Python 3.10. Install the virtual environment and pip packages:
+
+    ```bash
+    sudo apt install -y python3-venv python3-pip
+    ```
+  </Step>
+
+  <Step title="Install tmux">
+    tmux lets you run the miner and validator in separate panes in the same session. If your SSH connection drops, the processes keep running in the background.
+
+    ```bash
+    sudo apt install -y tmux
+    ```
+  </Step>
+
+  <Step title="Clone your fork">
+    Replace `YOUR_USERNAME` with your GitHub username:
+
+    ```bash
+    cd ~
+    git clone https://github.com/YOUR_USERNAME/bittbridge.git
+    cd bittbridge
+    ```
+  </Step>
+
+  <Step title="Create a virtual environment and install dependencies">
+    ```bash
+    python3 -m venv venv
+    source venv/bin/activate
+    pip install -r requirements.txt
+    ```
+
+    You should see `(venv)` in your prompt. Run `source venv/bin/activate` in every new terminal or tmux pane before starting the miner or validator.
+  </Step>
+
+  <Step title="Verify the setup">
+    ```bash
+    btcli --version
+    python3 -c "import bittensor; print('Bittensor OK')"
+    ```
+
+    Both commands should return output without errors. If they succeed, the VM is ready for wallet setup.
+  </Step>
+</Steps>
+
+## tmux quick reference
+
+tmux is essential for keeping your miner and validator running after you close the browser SSH tab. Use a single named session with two panes — one per process.
+
+| Action | Command |
+|---|---|
+| Create new session | `tmux new -s bittbridge` |
+| Split pane horizontally | `Ctrl+b` then `"` |
+| Split pane vertically | `Ctrl+b` then `%` |
+| Switch between panes | `Ctrl+b` then arrow keys |
+| Detach (leave running) | `Ctrl+b` then `d` |
+| Reattach | `tmux attach -t bittbridge` |
+| Kill session | `tmux kill-session -t bittbridge` |
+
+## Next steps
+
+<CardGroup cols={1}>
+  <Card title="Wallets and tokens" icon="wallet" href="/setup/wallets-and-tokens">
+    Create Bittensor wallets, get testnet tTAO, and register your neurons to subnet 183.
+  </Card>
+</CardGroup>

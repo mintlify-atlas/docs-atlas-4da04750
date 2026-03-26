@@ -1,0 +1,249 @@
+---
+title: "Troubleshooting"
+description: "Solutions for common issues with port connectivity, ISO-NE API, wallet registration, and tmux."
+---
+
+<AccordionGroup>
+
+<Accordion title="Port connectivity — validators show [NO_SUBMISSION]">
+
+<Warning>
+  Miners must have TCP port 8091 (or your chosen axon port) reachable from the public internet. If validators cannot connect, the miner receives zero reward for every round it misses.
+</Warning>
+
+**Symptom:** Validator logs show repeated entries like:
+
+```
+[NO_SUBMISSION] UID=3 provided no prediction - will receive zero reward
+```
+
+**Cause:** The validator's dendrite cannot open a TCP connection to the miner's advertised IP and port. This is almost always a firewall or NAT issue.
+
+**Quick diagnosis — run this from an external machine (not your local network):**
+
+```bash
+telnet YOUR_EXTERNAL_IP 8091
+```
+
+- Connection succeeds → port is open, look for other causes.
+- Connection refused or hangs → firewall or NAT is blocking the port.
+
+**Fix on Linux/macOS:**
+
+```bash
+sudo ufw allow 8091
+# or with iptables:
+sudo iptables -A INPUT -p tcp --dport 8091 -j ACCEPT
+```
+
+**Fix on GCP:** Create a firewall rule before creating the VM:
+
+1. VPC Network → Firewall → Create Firewall Rule
+2. Name: `allow-tcp-8091`
+3. Direction: Ingress, Action: Allow
+4. Target: all instances (or a target tag on your VM)
+5. Protocol/port: TCP / 8091
+
+**Fix on a home router (NAT port forwarding):**
+
+1. Find your machine's internal IP: `ifconfig | grep inet` (look for `192.168.x.x`)
+2. Open your router admin panel (usually `http://192.168.1.1`)
+3. Add a port forwarding rule:
+   - External port: `8091`, Internal IP: your machine's IP, Internal port: `8091`, Protocol: TCP
+
+**Restart the miner with explicit port flags:**
+
+```bash
+python3 -m neurons.miner \
+  --axon.port 8091 \
+  --axon.external_port 8091 \
+  --netuid 183 \
+  --subtensor.network test \
+  --wallet.name miner \
+  --wallet.hotkey default
+```
+
+**If your ISP blocks port 8091**, try an alternative:
+
+```bash
+# Port 8080
+python3 -m neurons.miner --axon.port 8080 --axon.external_port 8080 --netuid 183 --subtensor.network test --wallet.name miner --wallet.hotkey default
+
+# Port 443
+python3 -m neurons.miner --axon.port 443 --axon.external_port 443 --netuid 183 --subtensor.network test --wallet.name miner --wallet.hotkey default
+```
+
+**Success indicator:**
+
+```
+[COLLECT] timestamp=2026-03-26T14:05:00-04:00, UID=3, Prediction=9823.4
+```
+
+</Accordion>
+
+<Accordion title="ISO-NE API — empty data or authentication errors">
+
+**Symptom:** Miner logs show:
+
+```
+Failed to fetch LoadMw data from API - skipping this round
+```
+
+or the validator always scores predictions as zero because actual load is `None`.
+
+**Most common cause:** Missing or incorrect `ISO_NE_USERNAME` / `ISO_NE_PASSWORD` in `.env`.
+
+**Step 1 — verify your `.env` file exists and is populated:**
+
+```bash
+# If you haven't created it yet:
+cp .env.example .env
+
+# Open and fill in your credentials:
+nano .env
+```
+
+The file should look like:
+
+```
+ISO_NE_USERNAME=your_actual_username
+ISO_NE_PASSWORD=your_actual_password
+```
+
+<Warning>
+  Edit `.env`, not `.env.example`. The example file contains placeholder values (`YOUR_USERNAME`) and is never loaded by the application.
+</Warning>
+
+**Step 2 — verify credentials before starting the neuron:**
+
+```bash
+python test.py
+```
+
+Run this from the repository root. If it prints LoadMw data, your credentials are correct. If it prints an empty list or an authentication error, check your ISO Express account.
+
+**Step 3 — confirm your ISO Express account is active:**
+
+Log in at `https://www.iso-ne.com/isoexpress/login`. If you do not have an account, register for free and wait for the confirmation email before retrying.
+
+</Accordion>
+
+<Accordion title="Wallet and registration errors">
+
+**Symptom — `Unrecognized hotkey`:**
+
+```
+Blacklisting un-registered hotkey 5F...
+```
+
+The miner is rejecting the validator's request because the validator's hotkey is not registered on subnet 183. Alternatively, your own hotkey is not registered and other miners are rejecting you.
+
+**Fix:** Register the hotkey on the subnet:
+
+```bash
+btcli subnet register --netuid 183 --subtensor.network test --wallet.name miner --wallet.hotkey default
+```
+
+Before registering, ensure your wallet has a positive tTAO (testnet TAO) balance:
+
+```bash
+btcli wallet balance --wallet.name miner --subtensor.network test
+```
+
+**Symptom — wallet flag confusion:**
+
+The `--wallet.hotkey` flag takes the **name** of the hotkey (e.g. `default`), not the ss58 address (e.g. `5GrwvaEF...`). Using the ss58 address will cause a lookup failure.
+
+```bash
+# Correct:
+--wallet.hotkey default
+
+# Wrong:
+--wallet.hotkey 5GrwvaEF5L5NcFBhMXHN8JBdR34YagZxPKbMF7p3oUmj9uSL
+```
+
+To list the hotkeys available under a wallet:
+
+```bash
+btcli wallet list
+```
+
+</Accordion>
+
+<Accordion title="tmux session management">
+
+Miners and validators should run in persistent tmux sessions so they survive SSH disconnects.
+
+**Start named sessions:**
+
+```bash
+# Miner
+tmux new-session -d -s miner
+tmux send-keys -t miner 'source venv/bin/activate && python3 -m neurons.miner --netuid 183 --subtensor.network test --wallet.name miner --wallet.hotkey default --axon.port 8091 --axon.external_port 8091' Enter
+
+# Validator (separate session)
+tmux new-session -d -s validator
+tmux send-keys -t validator 'source venv/bin/activate && python3 -m neurons.validator --netuid 183 --subtensor.network test --wallet.name validator --wallet.hotkey default' Enter
+```
+
+**Reattach to a running session:**
+
+```bash
+tmux attach -t miner
+tmux attach -t validator
+```
+
+**List all sessions:**
+
+```bash
+tmux ls
+```
+
+**Detach without stopping the session:** `Ctrl+B`, then `D`.
+
+<Note>
+  Run the miner and validator in separate named sessions. Running both in the same session makes it difficult to monitor logs and risks accidentally killing the wrong process.
+</Note>
+
+</Accordion>
+
+<Accordion title="Dependency and import errors">
+
+**Symptom:**
+
+```
+ModuleNotFoundError: No module named 'bittensor'
+```
+
+or similar import failures on startup.
+
+**Fix — always activate the virtual environment first:**
+
+```bash
+source venv/bin/activate
+```
+
+Verify the venv is active; your shell prompt should show `(venv)` as a prefix.
+
+**If modules are still missing after activating:**
+
+```bash
+pip install -r requirements.txt
+```
+
+This is safe to run repeatedly. It will install any packages that are missing or out of date without touching packages that are already correct.
+
+**If you see version conflicts or broken packages:**
+
+```bash
+# Recreate the virtual environment from scratch
+deactivate
+rm -rf venv
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+```
+
+</Accordion>
+
+</AccordionGroup>

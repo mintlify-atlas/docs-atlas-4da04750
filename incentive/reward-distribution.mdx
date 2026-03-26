@@ -1,0 +1,123 @@
+---
+title: "Reward distribution"
+description: "How scores are converted into on-chain weights and distributed as $TAO emissions."
+---
+
+Once a validator computes a score for every miner in a round, those scores are normalized into a weight vector and submitted to the Bittensor chain. Yuma Consensus aggregates weights from all validators on subnet 183 and distributes `$TAO` emissions proportionally.
+
+## From scores to weights
+
+Raw scores are converted to weights by dividing each miner's score by the sum of all scores:
+
+```
+weight_i = score_i / sum_j(score_j)
+```
+
+Weights always sum to 1, giving each miner a fractional share of the round's emissions.
+
+| Miner | Score | Weight |
+|---|---|---|
+| Good | 0.9867 | 44.2% |
+| Medium | 0.8176 | 36.6% |
+| Bad | 0.4298 | 19.2% |
+
+<Note>
+Even the lowest-scoring miner (19.2% above) receives a positive emissions share. No valid prediction is excluded from rewards.
+</Note>
+
+## On-chain submission
+
+After each evaluation round, the validator:
+
+1. Calls `self.update_scores(rewards, miner_uids)` to record the reward array.
+2. Submits weights to subnet 183 via Bittensor's `set_weights()`.
+3. Yuma Consensus on the Bittensor chain aggregates weights from all validators and determines final miner emissions.
+
+Weights submitted by individual validators are combined across the subnet through Yuma Consensus, so no single validator controls final payouts.
+
+## Evaluation timeline
+
+<Steps>
+  <Step title="T+0 — challenge issued">
+    The validator broadcasts a `Challenge` synapse to all registered miners, requesting a `LoadMw` prediction for the upcoming 5-minute slot.
+  </Step>
+  <Step title="T+0 — miners respond">
+    Each miner returns its point forecast. Miners that do not respond receive `None` and are excluded from the scoring round.
+  </Step>
+  <Step title="T+10 min — evaluation triggered">
+    The `evaluation_loop` checks whether the target slot has settled. Once 10 minutes have elapsed, the slot's actual `LoadMw` is available from the ISO-NE API.
+  </Step>
+  <Step title="T+10 min — ground truth fetched">
+    The validator calls `get_actual_load_mw(timestamp)` to retrieve the real `LoadMw` for the slot from the ISO-NE `fiveminutesystemload` endpoint.
+  </Step>
+  <Step title="T+10 min — scores computed and weights updated">
+    `get_incentive_mechanism_rewards()` calculates normalized weights. The validator calls `update_scores()` and submits the weight vector to the chain.
+  </Step>
+</Steps>
+
+## Implementation
+
+The reward pipeline is orchestrated by `get_incentive_mechanism_rewards()` in `bittbridge/validator/reward.py`:
+
+```python reward.py
+def get_incentive_mechanism_rewards(
+    actual_load_mw: float,
+    responses: List[Challenge],
+) -> Tuple[np.ndarray, Dict[int, float]]:
+    """
+    Per-round rewards from the documented incentive mechanism (no EMA).
+
+    Returns:
+        Tuple of (reward_array aligned with responses, dict index -> weight for logging)
+    """
+    if actual_load_mw is None:
+        return np.zeros(len(responses)), {}
+
+    predictions = [r.prediction for r in responses]
+    final_weights = calculate_point_forecast_scores(actual_load_mw, predictions)
+
+    rewards = np.array([final_weights.get(i, 0.0) for i in range(len(responses))])
+
+    active_miners = int(np.sum(rewards > 0))
+    bt.logging.info(f"Reward distribution: {active_miners}/{len(responses)} miners received rewards")
+
+    return rewards, final_weights
+```
+
+The function returns a NumPy array aligned with the `responses` list, so index `i` in `rewards` directly corresponds to `responses[i]`. Miners that did not respond receive `0.0`.
+
+## W&B logging
+
+After each evaluation round, the validator logs the following to Weights & Biases:
+
+| Field | Description |
+|---|---|
+| `miners_info` | Dict keyed by UID string containing per-miner data for this round |
+| `miner_point_prediction` | The raw `prediction` float from each miner's response |
+| `miner_reward` | The normalized weight/reward for each miner this round |
+| `miner_last_round_weight` | The weight from the previous round (for tracking miner performance trends) |
+| `miner_hotkey` | The ss58 hotkey address for each miner UID |
+
+`log_wandb()` is called automatically after `update_scores()` completes, so every evaluation round is recorded without additional configuration.
+
+## What miners should optimize
+
+The practical target is to beat the 5-hour moving-average baseline:
+
+- `T = 0.097634` corresponds to a median baseline error of **~9.76%**.
+- The naive baseline earns a score of approximately **0.37**, giving it a weight share proportional to that score.
+- Any model with a lower median error earns a higher score and captures a larger share of emissions.
+- Score gains are continuous — incremental improvements always translate to incremental reward increases.
+
+<Tip>
+Custom LSTM, RNN, or other time-series models can be plugged in via `miner_model`. See the [models overview](/models/overview) and [custom model guide](/models/custom-model) for implementation details.
+</Tip>
+
+<CardGroup cols={2}>
+  <Card title="Scoring mechanism" icon="calculator" href="/incentive/scoring">
+    Understand how absolute percentage error and exponential decay produce miner scores.
+  </Card>
+  <Card title="ISO-NE API reference" icon="plug" href="/reference/iso-ne-api">
+    Details on the data source used to fetch actual LoadMw values after each slot.
+  </Card>
+</CardGroup>

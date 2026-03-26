@@ -1,0 +1,141 @@
+---
+title: "Configuration reference"
+description: "Environment variables and command-line flags for running Bittbridge miners and validators."
+---
+
+## Environment variables
+
+Bittbridge reads credentials from a `.env` file in the project root. Copy the example file before editing:
+
+```bash
+cp .env.example .env
+```
+
+The `.env` file is loaded automatically via `python-dotenv` when `neurons/miner.py` or `neurons/validator.py` starts (`load_dotenv()` is called in `__main__`).
+
+<Warning>
+  Never commit your `.env` file to version control. It contains your ISO-NE account credentials. The `.env.example` file (which contains only placeholder values) is safe to commit.
+</Warning>
+
+<ParamField path="ISO_NE_USERNAME" type="string" required>
+  Your ISO Express account username. Required by both miners and validators. All requests to the ISO-NE Five Minute System Load API use this value as the HTTP Basic Auth username.
+
+  ```bash
+  ISO_NE_USERNAME=your_username_here
+  ```
+</ParamField>
+
+<ParamField path="ISO_NE_PASSWORD" type="string" required>
+  Your ISO Express account password. Required by both miners and validators.
+
+  ```bash
+  ISO_NE_PASSWORD=your_password_here
+  ```
+</ParamField>
+
+<ParamField path="WANDB_API_KEY" type="string">
+  Weights & Biases API key. Required only by validators that want to log prediction and reward data to W&B. If unset, the validator starts with `_wandb_ok = False` and skips all W&B logging without error.
+
+  ```bash
+  WANDB_API_KEY=your_wandb_key_here
+  ```
+</ParamField>
+
+---
+
+## Miner CLI flags
+
+Run the miner with:
+
+```bash
+python3 -m neurons.miner [flags]
+```
+
+| Flag | Example | Description |
+|---|---|---|
+| `--netuid` | `--netuid 183` | Bittensor subnet UID. Always `183` for Bittbridge. |
+| `--subtensor.network` | `--subtensor.network test` | Subtensor network to connect to (`test` for testnet, `finney` for mainnet). |
+| `--wallet.name` | `--wallet.name miner` | Name of the coldkey wallet (the directory name under `~/.bittensor/wallets/`). |
+| `--wallet.hotkey` | `--wallet.hotkey default` | Name of the hotkey (the subdirectory name, **not** the ss58 address). |
+| `--axon.port` | `--axon.port 8091` | Port the miner's axon listens on. Must match the port open in your firewall. |
+| `--axon.external_port` | `--axon.external_port 8091` | External port advertised to the network. Set equal to `--axon.port` unless behind NAT. |
+| `--logging.debug` | `--logging.debug` | Enable verbose debug logging. |
+| `--test` | `--test` | Add ±50 MW random noise to each prediction. For dashboard testing only — do not use in production. |
+| `--blacklist.force_validator_permit` | `--blacklist.force_validator_permit` | Reject requests from hotkeys that do not hold a validator permit. |
+| `--blacklist.allow_non_registered` | `--blacklist.allow_non_registered` | Accept requests from hotkeys not registered to the subnet. Not recommended. |
+
+**Minimal production example:**
+
+```bash
+python3 -m neurons.miner \
+  --netuid 183 \
+  --subtensor.network test \
+  --wallet.name miner \
+  --wallet.hotkey default \
+  --axon.port 8091 \
+  --axon.external_port 8091
+```
+
+---
+
+## Validator CLI flags
+
+Run the validator with:
+
+```bash
+python3 -m neurons.validator [flags]
+```
+
+The validator shares the common flags with the miner but does **not** have a `--test` flag.
+
+| Flag | Example | Description |
+|---|---|---|
+| `--netuid` | `--netuid 183` | Bittensor subnet UID. Always `183`. |
+| `--subtensor.network` | `--subtensor.network test` | Subtensor network (`test` or `finney`). |
+| `--wallet.name` | `--wallet.name validator` | Coldkey wallet name. |
+| `--wallet.hotkey` | `--wallet.hotkey default` | Hotkey name (not ss58 address). |
+| `--logging.debug` | `--logging.debug` | Enable verbose debug logging. |
+| `--neuron.timeout` | `--neuron.timeout 10` | Timeout in seconds for each dendrite forward call. Default `10`. |
+| `--neuron.sample_size` | `--neuron.sample_size 50` | Number of miners queried per prediction round. Default `50`. |
+| `--neuron.disable_set_weights` | `--neuron.disable_set_weights` | Prevents the validator from setting on-chain weights. Useful for dry runs. |
+| `--wandb.off` | `--wandb.off` | Disable W&B logging entirely. |
+
+**Minimal production example:**
+
+```bash
+python3 -m neurons.validator \
+  --netuid 183 \
+  --subtensor.network test \
+  --wallet.name validator \
+  --wallet.hotkey default
+```
+
+---
+
+## Miner tuning parameters
+
+The following constants are defined directly in `neurons/miner.py` and must be changed by editing the source file:
+
+| Constant | Default | Description |
+|---|---|---|
+| `N_STEPS` | `12` | Number of 5-minute ISO-NE data points used in the moving average. `12` steps × 5 minutes = 1-hour window. Increase for a smoother (slower) average; decrease for a more reactive (noisier) prediction. |
+
+To change the averaging window to 30 minutes (6 steps), edit `neurons/miner.py`:
+
+```python
+# Number of 5-minute steps for moving average (6 = 30 minutes)
+N_STEPS = 6
+```
+
+---
+
+## Validator timing parameters
+
+The following parameters control the validator's scheduling behavior. They are set as constants in the `main()` function of `neurons/validator.py` and can be adjusted by editing the source:
+
+| Parameter | Default | Description |
+|---|---|---|
+| `evaluation_delay` | `600` seconds | How long the validator waits after collecting predictions before fetching actual LoadMw and scoring. 10 minutes allows ISO-NE time to publish the slot data. |
+| `check_interval` | `10` seconds | How frequently the evaluation loop polls the prediction queue for entries that have reached `evaluation_delay`. |
+| `prediction_interval` | `5` minutes | How often the validator queries miners for new predictions. Aligned to Eastern midnight epoch boundaries. |
+| `resync_interval` | `60` seconds | How often the metagraph is resynced to detect newly registered miners and updated stakes. |

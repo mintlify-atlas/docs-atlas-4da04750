@@ -1,0 +1,167 @@
+---
+title: "ISO-NE API reference"
+description: "Functions for fetching New England electricity demand data from the ISO-NE web services."
+---
+
+## Overview
+
+Bittbridge fetches real-time and historical New England electricity demand data from the ISO New England Web Services API. Both miners (to generate predictions) and validators (to retrieve ground truth for scoring) rely on this module.
+
+| Detail | Value |
+|---|---|
+| Base URL | `https://webservices.iso-ne.com/api/v1.1` |
+| Endpoint | `GET /fiveminutesystemload/day/{YYYYMMDD}` |
+| Authentication | HTTP Basic Auth (`ISO_NE_USERNAME` / `ISO_NE_PASSWORD`) |
+| Response format | XML containing `FiveMinSystemLoad` elements |
+| Key XML fields | `BeginDate` (ISO 8601 timestamp), `LoadMw` (float, megawatts) |
+| Timezone | API days are Eastern time (`America/New_York`); all datetimes are converted to UTC internally |
+
+<Note>
+  You need a free ISO Express account to access this API. Sign up at the [ISO Express login page](https://www.iso-ne.com/isoexpress/login) and add your credentials to `.env`.
+</Note>
+
+---
+
+## Public functions
+
+### `fetch_fiveminute_system_load`
+
+```python
+def fetch_fiveminute_system_load(
+    day_yyyymmdd: str,
+    use_cache: bool = True,
+) -> List[Tuple[datetime, float]]
+```
+
+Fetches all 5-minute system load records for a single Eastern calendar day.
+
+<ParamField path="day_yyyymmdd" type="str" required>
+  The Eastern-time calendar day to fetch, formatted as `YYYYMMDD`. For example, `"20260309"` fetches data for March 9, 2026.
+</ParamField>
+
+<ParamField path="use_cache" type="bool" default="True">
+  When `True`, returns the cached result for this day if one exists. Pass `False` to force a fresh API request (used by miners, which always want the latest data).
+</ParamField>
+
+**Returns:** `List[Tuple[datetime, float]]` — a list of `(datetime_utc, load_mw)` tuples sorted by datetime in ascending order. Returns an empty list if credentials are missing, the API is unreachable, or the response cannot be parsed.
+
+**Example:**
+
+```python
+from bittbridge.utils.iso_ne_api import fetch_fiveminute_system_load
+
+records = fetch_fiveminute_system_load("20260309")
+for dt_utc, load_mw in records:
+    print(dt_utc, load_mw)
+# 2026-03-09 05:00:00+00:00  9823.4
+# 2026-03-09 05:05:00+00:00  9801.7
+# ...
+```
+
+---
+
+### `get_load_mw_for_timestamp`
+
+```python
+def get_load_mw_for_timestamp(timestamp: str) -> Optional[float]
+```
+
+Retrieves the actual LoadMw published by ISO-NE for the 5-minute slot that contains the given timestamp. This is the primary function used by validators to obtain ground truth for scoring miner predictions.
+
+<ParamField path="timestamp" type="str" required>
+  An ISO 8601 timestamp string identifying the target slot. Accepts both `Z` suffix and explicit UTC offset formats.
+
+  Examples:
+  - `"2024-01-15T10:30:00.000Z"`
+  - `"2024-01-15T10:30:00+00:00"`
+  - `"2024-01-15T06:30:00-04:00"` (Eastern)
+</ParamField>
+
+**Returns:** The `LoadMw` float for the matched 5-minute slot, or `None` if:
+- The timestamp cannot be parsed.
+- The day's data cannot be fetched from the API.
+- No slot in the day's data matches the rounded timestamp.
+- The slot has not yet been published by ISO-NE.
+
+**Cache bypass for recent slots:** If the target slot falls within the last 30 minutes, `use_cache=False` is passed to `fetch_fiveminute_system_load` so the validator always gets the freshest available data rather than a stale cached response.
+
+**Example:**
+
+```python
+from bittbridge.utils.iso_ne_api import get_load_mw_for_timestamp
+
+load = get_load_mw_for_timestamp("2026-03-09T14:30:00.000Z")
+if load is not None:
+    print(f"Actual LoadMw: {load} MW")
+else:
+    print("Data not yet available")
+```
+
+---
+
+### `clear_cache`
+
+```python
+def clear_cache() -> None
+```
+
+Clears the in-memory day-level cache entirely. Intended for use in tests and development workflows where stale cached data would produce misleading results.
+
+```python
+from bittbridge.utils.iso_ne_api import clear_cache
+
+clear_cache()  # All cached days are removed
+```
+
+---
+
+## Environment variables
+
+<ParamField path="ISO_NE_USERNAME" type="string" required>
+  Your ISO Express account username. Used as the HTTP Basic Auth username for every API request.
+</ParamField>
+
+<ParamField path="ISO_NE_PASSWORD" type="string" required>
+  Your ISO Express account password. Used as the HTTP Basic Auth password for every API request.
+</ParamField>
+
+Both variables are read from the process environment at call time via `os.getenv()`. They are not cached at import, so updating `.env` and restarting the process is sufficient to rotate credentials.
+
+---
+
+## Caching behavior
+
+The module maintains a module-level dict `_day_cache` keyed by `YYYYMMDD` strings.
+
+| Scenario | Cache behavior |
+|---|---|
+| `use_cache=True` and day already in cache | Returns cached list immediately, no HTTP request |
+| `use_cache=True` and day not in cache | Fetches from API, stores result, returns it |
+| `use_cache=False` | Always fetches from API; result is **not** stored in cache |
+| Target slot within last 30 minutes | `get_load_mw_for_timestamp` forces `use_cache=False` |
+
+<Note>
+  The cache is process-scoped and in-memory. It is not persisted across restarts. A validator running continuously will accumulate cached days over time; use `clear_cache()` in tests to avoid cross-test contamination.
+</Note>
+
+---
+
+## XML response structure
+
+The ISO-NE endpoint returns XML in the following shape (namespace `http://WEBSERV.iso-ne.com`):
+
+```xml
+<FiveMinSystemLoads xmlns="http://WEBSERV.iso-ne.com">
+  <FiveMinSystemLoad>
+    <BeginDate>2026-03-09T00:00:00.000-04:00</BeginDate>
+    <LoadMw>9823.4</LoadMw>
+  </FiveMinSystemLoad>
+  <FiveMinSystemLoad>
+    <BeginDate>2026-03-09T00:05:00.000-04:00</BeginDate>
+    <LoadMw>9801.7</LoadMw>
+  </FiveMinSystemLoad>
+  ...
+</FiveMinSystemLoads>
+```
+
+The parser handles both namespaced and non-namespaced variants and converts `BeginDate` timestamps to UTC `datetime` objects. Rows where either field is missing or unparseable are silently skipped.

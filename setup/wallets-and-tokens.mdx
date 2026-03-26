@@ -1,0 +1,140 @@
+---
+title: "Wallets and tokens"
+description: "Create Bittensor wallets, get testnet tTAO, and register your neurons to subnet 183."
+---
+
+All commands in this section run on the GCP VM inside your activated `venv`. If you haven't set up the VM yet, complete [GCP VM setup](/setup/gcp-vm-setup) first.
+
+## Overview
+
+You need **two wallets**: one for the miner and one for the validator. Each wallet consists of:
+
+- **Coldkey** — holds funds (TAO). Treat this like a bank account private key.
+- **Hotkey** — used for active mining and validating operations on the subnet.
+
+This gives you **4 keys total**: miner coldkey, miner hotkey, validator coldkey, validator hotkey.
+
+## Wallet creation
+
+<Steps>
+  <Step title="Create the miner wallet">
+    ```bash
+    btcli wallet create --wallet.name miner --wallet.hotkey default
+    ```
+
+    You will be prompted to set a password for the coldkey and to choose a mnemonic length. A unique mnemonic phrase is generated for both the coldkey and the hotkey and displayed in the terminal.
+  </Step>
+
+  <Step title="Create the validator wallet">
+    ```bash
+    btcli wallet create --wallet.name validator --wallet.hotkey default
+    ```
+
+    Same process as above — record both mnemonics before closing the terminal.
+  </Step>
+
+  <Step title="Store your mnemonic phrases securely">
+    <Warning>
+      You will generate **4 mnemonic phrases** in total (miner coldkey, miner hotkey, validator coldkey, validator hotkey). Write each one down and store it offline in a safe place.
+
+      **There is no recovery without the mnemonic.** If you lose a mnemonic and your wallet files are deleted (e.g., the VM is destroyed or the disk fails), access to any TAO held by that wallet is permanently lost. No one can recover it for you.
+    </Warning>
+
+    Each mnemonic is shown once in the terminal immediately after key creation. Do not close the terminal until you have recorded all phrases.
+  </Step>
+
+  <Step title="Check your wallet balances">
+    After wallets are created and funded (see [Get testnet tokens](#get-testnet-tokens) below), verify balances with:
+
+    ```bash
+    btcli w balance --network test
+    ```
+  </Step>
+
+  <Step title="Register your neurons to subnet 183">
+    Register both the miner and validator hotkeys to subnet 183 on the testnet:
+
+    ```bash
+    btcli subnet register --netuid 183 --subtensor.network test --wallet.name miner --wallet.hotkey default
+    btcli subnet register --netuid 183 --subtensor.network test --wallet.name validator --wallet.hotkey default
+    ```
+
+    Each registration requires a small amount of tTAO. Make sure your wallets have been funded before running these commands.
+  </Step>
+</Steps>
+
+## Get testnet tokens
+
+To receive testnet tTAO, provide your **SS58 coldkey address** (a string starting with `5`) to the subnet operator. You can find your coldkey address by running:
+
+```bash
+btcli w balance --network test
+```
+
+The address is displayed next to each wallet in the output. Send your miner coldkey address and validator coldkey address to receive funding for both.
+
+## Import existing wallets
+
+If you already created wallets on another machine, regenerate them on this VM using the mnemonics you recorded.
+
+**1. Regenerate coldkeys:**
+
+```bash
+btcli wallet regen_coldkey --wallet.name miner --mnemonic "word1 word2 word3 ... word12"
+btcli wallet regen_coldkey --wallet.name validator --mnemonic "word1 word2 word3 ... word12"
+```
+
+**2. Regenerate hotkeys:**
+
+```bash
+btcli wallet regen_hotkey --wallet.name miner --mnemonic "word1 word2 word3 ... word12"
+btcli wallet regen_hotkey --wallet.name validator --mnemonic "word1 word2 word3 ... word12"
+```
+
+You must regenerate both the coldkey and the hotkey for each wallet. Use the same `--wallet.name` values (`miner`, `validator`) that you used originally so that subsequent commands in this guide work without modification.
+
+<Note>
+  `--wallet.name` is the coldkey/wallet name (e.g., `miner`). `--wallet.hotkey` is the hotkey name (e.g., `default`), not an ss58 address. Do not confuse these two parameters.
+</Note>
+
+## Configure API keys
+
+### ISO-NE API (miners and validators)
+
+Both miners and validators query the ISO-NE Web Services API to fetch real-time New England `LoadMw` data.
+
+1. Sign up at [iso-ne.com](https://www.iso-ne.com/isoexpress/login?p_p_id=com_liferay_login_web_portlet_LoginPortlet&p_p_lifecycle=0&p_p_state=maximized&p_p_mode=view&_com_liferay_login_web_portlet_LoginPortlet_mvcRenderCommandName=%2Flogin%2Fcreate_account&saveLastPath=false) if you have not already done so.
+2. Copy the example env file and add your credentials:
+
+```bash
+cp .env.example .env
+```
+
+Open `.env` and replace the placeholder values:
+
+```bash
+# ISO-NE Web Services API (Five Minute System Load)
+ISO_NE_USERNAME=your_isone_username
+ISO_NE_PASSWORD=your_isone_password
+```
+
+### WandB API key (validators only)
+
+Validators use Weights & Biases to log scoring and reward metrics.
+
+1. Log in to [wandb.ai](https://wandb.ai/) and go to your account settings.
+2. Under **API keys**, generate a new key and copy it.
+3. When you start the validator for the first time, you will be prompted to enter this key, or you can set `WANDB_API_KEY` in your environment.
+
+For help finding your key, see the [WandB API key documentation](https://docs.wandb.ai/support/find_api_key/).
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Run a miner" icon="pickaxe" href="/neurons/run-miner">
+    Start a miner process on subnet 183 and begin generating LoadMw predictions.
+  </Card>
+  <Card title="Run a validator" icon="shield-check" href="/neurons/run-validator">
+    Start a validator process to score miner predictions and distribute rewards.
+  </Card>
+</CardGroup>

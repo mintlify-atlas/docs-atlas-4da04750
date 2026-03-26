@@ -1,0 +1,86 @@
+---
+title: "Local setup"
+description: "Fork the repo, set up your Python environment, and configure credentials."
+---
+
+This page covers the minimal setup needed on your local machine — forking the repo, creating a Python environment, and verifying your ISO-NE API credentials. The primary deployment (miner and validator) runs on a GCP VM covered in the next guide.
+
+<Warning>
+  Always work from **your own fork** of the repository. Never push commits directly to `bittbridge/bittbridge` main. All custom changes, model files, and `.env` configuration must live in your fork.
+</Warning>
+
+## Prerequisites
+
+Before you start, make sure you have the following:
+
+- **GitHub account** — needed to fork the repository and push changes
+- **Python 3.9 or later** — check with `python3 --version`
+- **GCP free trial** — $300 credit for running the VM (covered in [GCP VM setup](/setup/gcp-vm-setup))
+- **ISO-NE account** — required for both miners and validators to fetch New England load data; sign up at [iso-ne.com](https://www.iso-ne.com/isoexpress/login?p_p_id=com_liferay_login_web_portlet_LoginPortlet&p_p_lifecycle=0&p_p_state=maximized&p_p_mode=view&_com_liferay_login_web_portlet_LoginPortlet_mvcRenderCommandName=%2Flogin%2Fcreate_account&saveLastPath=false)
+
+## Setup steps
+
+<Steps>
+  <Step title="Fork the repository">
+    Go to [github.com/bittbridge/bittbridge](https://github.com/bittbridge/bittbridge) and click **Fork** to create your own copy under your GitHub account.
+
+    Then clone **your fork** (replace `YOUR_USERNAME` with your GitHub username):
+
+    ```bash
+    git clone https://github.com/YOUR_USERNAME/bittbridge.git
+    cd bittbridge
+    ```
+
+    <Warning>
+      Clone your fork — not the upstream `bittbridge/bittbridge` repo. If you clone upstream you will not be able to push your changes.
+    </Warning>
+  </Step>
+
+  <Step title="Create a Python virtual environment">
+    Create and activate a virtual environment, then install all dependencies:
+
+    ```bash
+    python3 -m venv venv
+    source venv/bin/activate
+    pip install -r requirements.txt
+    ```
+
+    You should see `(venv)` in your shell prompt after activation. Key packages installed include `bittensor>=7.0.0`, `bittensor-cli>=7.0.0`, `torch>=2`, `wandb>=0.18`, and `scikit-learn>=1.3.0`.
+  </Step>
+
+  <Step title="Configure your .env file">
+    Copy the example environment file and fill in your ISO-NE credentials:
+
+    ```bash
+    cp .env.example .env
+    ```
+
+    Open `.env` and replace the placeholder values:
+
+    ```bash
+    # ISO-NE Web Services API (Five Minute System Load)
+    ISO_NE_USERNAME=your_isone_username
+    ISO_NE_PASSWORD=your_isone_password
+    ```
+
+    These credentials authenticate against the ISO-NE Web Services API to fetch five-minute `LoadMw` data for New England. Both miners and validators require them.
+  </Step>
+
+  <Step title="Verify API access">
+    Run the test script to confirm your credentials are working and the ISO-NE API is reachable:
+
+    ```bash
+    python test.py
+    ```
+
+    A successful run prints recent load data rows without errors. If you see an authentication error, double-check the username and password in your `.env` file.
+  </Step>
+</Steps>
+
+## Next steps
+
+<CardGroup cols={1}>
+  <Card title="GCP VM setup" icon="cloud" href="/setup/gcp-vm-setup">
+    Create a Google Cloud VM and configure it to run your miner and validator processes 24/7.
+  </Card>
+</CardGroup>

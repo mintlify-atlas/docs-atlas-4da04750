@@ -1,97 +1,61 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Bittbridge"
+description: "An incentivized AI subnet on Bittensor for predicting New England electricity demand. Earn rewards by running accurate energy forecasting models."
 ---
 
-## Setting up
+Bittbridge is a Bittensor subnet (netuid 183) where miners compete to predict New England electricity demand (LoadMw) and validators reward accuracy on-chain. Deploy a miner, serve predictions, and earn $TAO.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get a miner or validator running in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="GCP VM Setup" icon="server" href="/setup/gcp-vm-setup">
+    Deploy on Google Cloud for 24/7 operation
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Incentive Mechanism" icon="chart-line" href="/incentive/scoring">
+    Learn how predictions are scored and rewarded
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Protocol Reference" icon="code" href="/reference/protocol">
+    Explore the Challenge synapse and core API surface
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## How Bittbridge works
 
-Everything you need to create world-class documentation.
+<Steps>
+  <Step title="Sign up for ISO-NE API access">
+    Miners and validators both need ISO-NE credentials to fetch live 5-minute system load data. Register at the ISO Express portal and add your credentials to `.env`.
+  </Step>
+  <Step title="Deploy your neuron on a cloud VM">
+    Run a miner or validator on a GCP VM using tmux so it stays active 24/7. The built-in moving average miner works out of the box.
+  </Step>
+  <Step title="Create wallets and register to the subnet">
+    Use `btcli` to create miner and validator wallets, obtain testnet tTAO, and register both hotkeys to subnet 183.
+  </Step>
+  <Step title="Earn rewards for accurate predictions">
+    Validators score every 5-minute prediction against actual ISO-NE demand. More accurate miners receive proportionally larger weights and $TAO rewards.
+  </Step>
+</Steps>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Explore the documentation
 
-## Need inspiration?
-
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<CardGroup cols={3}>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Understand the subnet architecture and roles
+  </Card>
+  <Card title="Local Setup" icon="laptop" href="/setup/local-setup">
+    Fork the repo and configure your environment
+  </Card>
+  <Card title="Wallets & Tokens" icon="wallet" href="/setup/wallets-and-tokens">
+    Create wallets and register to the subnet
+  </Card>
+  <Card title="Run Miner" icon="bolt" href="/neurons/run-miner">
+    Start serving predictions to earn rewards
+  </Card>
+  <Card title="Run Validator" icon="shield" href="/neurons/run-validator">
+    Score miners and submit on-chain weights
+  </Card>
+  <Card title="Troubleshooting" icon="wrench" href="/reference/troubleshooting">
+    Fix common connectivity and setup issues
+  </Card>
+</CardGroup>

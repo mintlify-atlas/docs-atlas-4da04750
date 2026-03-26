@@ -1,0 +1,84 @@
+{
+  "projectType": "ai-ml",
+  "projectName": "Bittbridge",
+  "projectDescription": "A Bittensor subnet (netuid 183) where miners compete to predict New England electricity demand (LoadMw) and validators score predictions on-chain to distribute rewards.",
+  "theme": "luma",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Setup",
+            "pages": [
+              "setup/local-setup",
+              "setup/gcp-vm-setup",
+              "setup/wallets-and-tokens"
+            ]
+          },
+          {
+            "group": "Running Neurons",
+            "pages": [
+              "neurons/run-miner",
+              "neurons/run-validator",
+              "neurons/local-run-advanced"
+            ]
+          },
+          {
+            "group": "Prediction Models",
+            "pages": [
+              "models/overview",
+              "models/custom-model"
+            ]
+          },
+          {
+            "group": "Incentive Mechanism",
+            "pages": [
+              "incentive/scoring",
+              "incentive/reward-distribution"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "reference/protocol",
+              "reference/iso-ne-api",
+              "reference/configuration",
+              "reference/troubleshooting"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Bittensor subnet (netuid 183) for New England energy demand (LoadMw) prediction",
+    "Miners serve 5-minute interval LoadMw point forecasts using ISO-NE API data",
+    "Validators score predictions via exponential decay incentive mechanism and set on-chain weights",
+    "Built-in moving average miner baseline using 12-step (1-hour) window",
+    "Custom LSTM/RNN model plugin architecture for advanced miner strategies",
+    "WandB integration for validator performance monitoring and logging",
+    "GCP VM deployment with tmux session management for 24/7 operation"
+  ],
+  "publicApiSurface": [
+    "bittbridge.protocol.Challenge — Synapse for validator-to-miner prediction requests",
+    "neurons.miner.Miner — BaseMinerNeuron subclass with forward(), blacklist(), priority()",
+    "neurons.validator.Validator — BaseValidatorNeuron subclass with evaluation_loop()",
+    "bittbridge.validator.reward.get_incentive_mechanism_rewards() — scores predictions, returns reward array",
+    "bittbridge.validator.reward.calculate_point_forecast_scores() — computes exp-decay normalized weights",
+    "bittbridge.utils.iso_ne_api.fetch_fiveminute_system_load() — fetches 5-min LoadMw data from ISO-NE",
+    "bittbridge.utils.iso_ne_api.get_load_mw_for_timestamp() — retrieves actual LoadMw for a given slot",
+    "miner_model.miner_plugin — custom model miner entry point",
+    "miner_model.student_models.my_model.predict() — pluggable prediction interface"
+  ]
+}
